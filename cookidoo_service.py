@@ -13,7 +13,7 @@ from cookidoo_api.helpers import (
     get_localization_options,
 )
 import aiohttp
-import time
+import asyncio
 
 
 def load_cookidoo_credentials() -> tuple[str, str]:
@@ -67,16 +67,16 @@ class CookidooService:
             Exception: If authentication fails
         """
         try:
-            # Create aiohttp ClientSession with a timeout
-            self._session = ClientSession(connector=aiohttp.TCPConnector(verify_ssl=False))
-            
+            # The OAuth2 login flow sets cookies across domains (cookidoo.de <-> CIAM),
+            # which requires an unsafe cookie jar.
+            self._session = ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True))
 
             # Create CookidooConfig with credentials
             config = CookidooConfig(
                 email=self.email,
                 password=self.password,
                 localization=(
-                    await get_localization_options(country="fr", language="fr-FR")
+                    await get_localization_options(country="de", language="de-DE")
                 )[0],
             )
             
@@ -131,28 +131,20 @@ class CookidooService:
             raise Exception("Not authenticated. Please call login() first.")
         
         try:
-            # Get the access token from the authenticated client
-            auth_data = self._api_client.auth_data
-            if not auth_data:
-                raise Exception("No authentication data available")
-            
-            localization = self._api_client.localization
-            # Extract base domain from the URL (e.g., "https://cookidoo.fr/foundation/fr-FR" -> "https://cookidoo.fr")
-            url_parts = localization.url.split("/")
-            base_url = f"{url_parts[0]}//{url_parts[2]}"  # protocol + domain
-            locale = localization.language 
-            
-            # Headers for the undocumented API
+            base_url = str(self._api_client.api_endpoint)
+            locale = self._api_client.localization.language
+
+            # Headers for the undocumented API; authentication happens via the
+            # session's cookies set during login, so no Authorization header.
             headers = {
                 "Accept": "application/json",
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {self._api_client.auth_data.access_token}"
             }
-            
-            # Use the API client's session to ensure cookies are shared
+
+            # Use the API client's session to ensure the auth cookies are shared
             api_session = self._api_client._session
-        
-            
+
+
             # Step 1: Create the recipe with just the name
             create_url = f"{base_url}/created-recipes/{locale}"
             create_data = {"recipeName": name}
@@ -194,7 +186,7 @@ class CookidooService:
                 }
             }
             
-            time.sleep(5)
+            await asyncio.sleep(5)
 
             async with api_session.patch(update_url, json=update_data, headers=headers) as response:
                 print(f"  Response Status: {response.status}")
