@@ -1,0 +1,23 @@
+services:
+  mcp-cookidoo:
+    build: .
+    container_name: mcp-cookidoo
+    env_file: .env
+    environment:
+      MCP_TRANSPORT: http
+    restart: unless-stopped
+    networks:
+      - caddy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  # Shared network the Caddy container is attached to.
+  # If your Caddy network has a different name, change it here AND in the
+  # `networks:` list above.
+  caddy:
+    external: true
