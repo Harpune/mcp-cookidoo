@@ -2,15 +2,52 @@
 Cookidoo MCP Server
 
 Main server file containing MCP tool definitions for interacting with Cookidoo.
+Runs over stdio by default; set MCP_TRANSPORT=http for remote deployments
+(optionally with OAuth via Authentik, see config.py).
 """
 
+import json
+import logging
+import os
+
+from dotenv import load_dotenv
 from fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
+
+from config import load_http_settings
 from cookidoo_service import CookidooService, load_cookidoo_credentials
 from schemas import CustomRecipe
-import json
+
+load_dotenv()
+logger = logging.getLogger(__name__)
+
+
+def _build_auth():
+    """Build the OIDC proxy auth provider if Authentik env vars are set."""
+    settings = load_http_settings(os.environ)
+    if settings.auth is None:
+        return None
+    # Imported lazily: only needed when auth is configured.
+    from fastmcp.server.auth.oidc_proxy import OIDCProxy
+
+    return OIDCProxy(
+        config_url=settings.auth.config_url,
+        client_id=settings.auth.client_id,
+        client_secret=settings.auth.client_secret,
+        base_url=settings.auth.public_url,
+    )
+
 
 # Initialize FastMCP server
-mcp = FastMCP("cookidoo-mcp-server")
+mcp = FastMCP("cookidoo-mcp-server", auth=_build_auth())
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health_check(request: Request) -> PlainTextResponse:
+    # Unauthenticated on purpose: used by the Docker healthcheck.
+    return PlainTextResponse("OK")
+
 
 # Module-level state to store the authenticated session
 _cookidoo_service: CookidooService | None = None
@@ -249,6 +286,29 @@ async def upload_custom_recipe(recipe_json: str) -> str:
         recipe_url = f"https://{localization.url}/recipes/custom-recipes/{recipe_id}"
         
         return f"Recipe '{recipe.name}' created successfully!\n\nRecipe ID: {recipe_id}\nURL: {recipe_url}\n\nYour recipe is now saved in your Cookidoo account!"
-        
+
     except Exception as e:
         return f"Upload failed: {str(e)}"
+
+
+def main() -> None:
+    transport = os.getenv("MCP_TRANSPORT", "stdio")
+
+    if transport == "stdio":
+        mcp.run()
+    elif transport == "http":
+        settings = load_http_settings(os.environ)
+        if settings.auth is None:
+            logger.warning(
+                "Running HTTP transport WITHOUT authentication - "
+                "do not expose this server publicly."
+            )
+        mcp.run(transport="http", host=settings.host, port=settings.port)
+    else:
+        raise SystemExit(
+            f"Unsupported MCP_TRANSPORT: {transport!r} (use 'stdio' or 'http')"
+        )
+
+
+if __name__ == "__main__":
+    main()
