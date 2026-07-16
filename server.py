@@ -122,7 +122,7 @@ async def get_recipe_details(recipe_id: str) -> str:
         recipe = await _cookidoo_api.get_recipe_details(recipe_id)
         
         # Format the results
-        result = f"Recipe Details:\n\n"
+        result = "Recipe Details:\n\n"
         result += f"Name: {recipe.name}\n"
         result += f"ID: {recipe.id}\n\n"
         
